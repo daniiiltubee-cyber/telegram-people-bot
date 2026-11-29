@@ -1,5 +1,4 @@
 
-
 import asyncio
 import json
 import os
@@ -17,7 +16,11 @@ from aiogram.types import Message
 TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "5560980087"))
 
-FILE = "people.json"
+# Постоянное хранилище Railway
+DATA_DIR = os.getenv("DATA_DIR", ".")
+os.makedirs(DATA_DIR, exist_ok=True)
+
+FILE = os.path.join(DATA_DIR, "people.json")
 
 if not TOKEN:
     raise RuntimeError("Не задан BOT_TOKEN в настройках Railway!")
@@ -47,7 +50,6 @@ people = load_people()
 
 # =========================
 # ПОКАЗАТЬ СПИСОК
-# ДОСТУПНО ВСЕМ, В ТОМ ЧИСЛЕ В ГРУППЕ
 # =========================
 
 @dp.message(Command("list"))
@@ -67,7 +69,6 @@ async def show_list(message: Message):
 
 # =========================
 # ДОБАВИТЬ ЧЕЛОВЕКА
-# ТОЛЬКО АДМИН В ЛИЧНЫХ СООБЩЕНИЯХ
 # =========================
 
 @dp.message(Command("add"))
@@ -100,7 +101,6 @@ async def add_person(message: Message, command: CommandObject):
 
 # =========================
 # УДАЛИТЬ ЧЕЛОВЕКА
-# ТОЛЬКО АДМИН В ЛИЧНЫХ СООБЩЕНИЯХ
 # =========================
 
 @dp.message(Command("remove"))
@@ -134,7 +134,6 @@ async def remove_person(message: Message, command: CommandObject):
 
 # =========================
 # ОЧИСТИТЬ СПИСОК
-# ТОЛЬКО АДМИН В ЛИЧНЫХ СООБЩЕНИЯХ
 # =========================
 
 @dp.message(Command("clear"))
@@ -157,7 +156,7 @@ async def clear_list(message: Message):
 # =========================
 
 async def main():
-    print("Бот запущен!")
+    print(f"Бот запущен! Файл данных: {FILE}")
     await dp.start_polling(bot)
 
 
