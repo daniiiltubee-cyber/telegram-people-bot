@@ -99,9 +99,6 @@ async def add_person(message: Message, command: CommandObject):
     )
 
 
-# =========================
-# УДАЛИТЬ ЧЕЛОВЕКА
-# =========================
 
 @dp.message(Command("remove"))
 async def remove_person(message: Message, command: CommandObject):
@@ -132,9 +129,6 @@ async def remove_person(message: Message, command: CommandObject):
     await message.answer("⚠️ Такого человека нет в списке.")
 
 
-# =========================
-# ОЧИСТИТЬ СПИСОК
-# =========================
 
 @dp.message(Command("clear"))
 async def clear_list(message: Message):
@@ -151,9 +145,6 @@ async def clear_list(message: Message):
     await message.answer("🗑 Список полностью очищен!")
 
 
-# =========================
-# ЗАПУСК БОТА
-# =========================
 
 async def main():
     print(f"Бот запущен! Файл данных: {FILE}")
