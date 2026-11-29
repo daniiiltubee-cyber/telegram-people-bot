@@ -1,4 +1,5 @@
 
+
 import asyncio
 import json
 import os
@@ -46,7 +47,7 @@ people = load_people()
 
 # =========================
 # ПОКАЗАТЬ СПИСОК
-# ДОСТУПНО ВСЕМ
+# ДОСТУПНО ВСЕМ, В ТОМ ЧИСЛЕ В ГРУППЕ
 # =========================
 
 @dp.message(Command("list"))
@@ -66,14 +67,16 @@ async def show_list(message: Message):
 
 # =========================
 # ДОБАВИТЬ ЧЕЛОВЕКА
-# ТОЛЬКО АДМИН
+# ТОЛЬКО АДМИН В ЛИЧНЫХ СООБЩЕНИЯХ
 # =========================
 
 @dp.message(Command("add"))
 async def add_person(message: Message, command: CommandObject):
 
+    if message.chat.type != "private":
+        return
+
     if not message.from_user or message.from_user.id != ADMIN_ID:
-        await message.answer("⛔ У тебя нет доступа.")
         return
 
     name = (command.args or "").strip()
@@ -97,14 +100,16 @@ async def add_person(message: Message, command: CommandObject):
 
 # =========================
 # УДАЛИТЬ ЧЕЛОВЕКА
-# ТОЛЬКО АДМИН
+# ТОЛЬКО АДМИН В ЛИЧНЫХ СООБЩЕНИЯХ
 # =========================
 
 @dp.message(Command("remove"))
 async def remove_person(message: Message, command: CommandObject):
 
+    if message.chat.type != "private":
+        return
+
     if not message.from_user or message.from_user.id != ADMIN_ID:
-        await message.answer("⛔ У тебя нет доступа.")
         return
 
     name = (command.args or "").strip()
@@ -129,14 +134,16 @@ async def remove_person(message: Message, command: CommandObject):
 
 # =========================
 # ОЧИСТИТЬ СПИСОК
-# ТОЛЬКО АДМИН
+# ТОЛЬКО АДМИН В ЛИЧНЫХ СООБЩЕНИЯХ
 # =========================
 
 @dp.message(Command("clear"))
 async def clear_list(message: Message):
 
+    if message.chat.type != "private":
+        return
+
     if not message.from_user or message.from_user.id != ADMIN_ID:
-        await message.answer("⛔ У тебя нет доступа.")
         return
 
     people.clear()
@@ -156,3 +163,4 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
+
