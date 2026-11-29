@@ -1,21 +1,25 @@
+
 import asyncio
 import json
 import os
-
-
+from html import escape
 
 from aiogram import Bot, Dispatcher
 from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
+
 # =========================
 # НАСТРОЙКИ
 # =========================
 
-TOKEN = "9061776501:AAG7ZOigAwmEvBjru1Y3iNfN4_g1QErIzMM"
-ADMIN_ID = 5560980087  # ТВОЙ TELEGRAM ID
+TOKEN = os.getenv("BOT_TOKEN")
+ADMIN_ID = int(os.getenv("ADMIN_ID", "5560980087"))
 
 FILE = "people.json"
+
+if not TOKEN:
+    raise RuntimeError("Не задан BOT_TOKEN в настройках Railway!")
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
@@ -55,7 +59,7 @@ async def show_list(message: Message):
     result = "📋 <b>Список людей:</b>\n\n"
 
     for i, person in enumerate(people, 1):
-        result += f"{i}. {person}\n"
+        result += f"{i}. {escape(person)}\n"
 
     await message.answer(result, parse_mode="HTML")
 
@@ -85,7 +89,10 @@ async def add_person(message: Message, command: CommandObject):
     people.append(name)
     save_people()
 
-    await message.answer(f"✅ <b>{name}</b> добавлен в список!", parse_mode="HTML")
+    await message.answer(
+        f"✅ <b>{escape(name)}</b> добавлен в список!",
+        parse_mode="HTML"
+    )
 
 
 # =========================
@@ -111,7 +118,10 @@ async def remove_person(message: Message, command: CommandObject):
             people.remove(person)
             save_people()
 
-            await message.answer(f"🗑 <b>{person}</b> удалён из списка!", parse_mode="HTML")
+            await message.answer(
+                f"🗑 <b>{escape(person)}</b> удалён из списка!",
+                parse_mode="HTML"
+            )
             return
 
     await message.answer("⚠️ Такого человека нет в списке.")
