@@ -9,10 +9,6 @@ from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
 
-# =========================
-# НАСТРОЙКИ
-# =========================
-
 TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "5560980087"))
 
@@ -29,9 +25,6 @@ bot = Bot(token=TOKEN)
 dp = Dispatcher()
 
 
-# =========================
-# РАБОТА СО СПИСКОМ
-# =========================
 
 def load_people():
     if os.path.exists(FILE):
@@ -48,9 +41,6 @@ def save_people():
 people = load_people()
 
 
-# =========================
-# ПОКАЗАТЬ СПИСОК
-# =========================
 
 @dp.message(Command("list"))
 async def show_list(message: Message):
@@ -67,9 +57,6 @@ async def show_list(message: Message):
     await message.answer(result, parse_mode="HTML")
 
 
-# =========================
-# ДОБАВИТЬ ЧЕЛОВЕКА
-# =========================
 
 @dp.message(Command("add"))
 async def add_person(message: Message, command: CommandObject):
