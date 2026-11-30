@@ -1,3 +1,4 @@
+
 import asyncio
 import json
 import os
@@ -23,11 +24,14 @@ ADMINS = [
     if admin_id != 0
 ]
 
-# Постоянное хранилище Railway
+# ПОСТОЯННОЕ ХРАНИЛИЩЕ RAILWAY
 DATA_DIR = os.getenv("DATA_DIR", "/data")
 os.makedirs(DATA_DIR, exist_ok=True)
 
 FILE = os.path.join(DATA_DIR, "people.json")
+TITLE_FILE = os.path.join(DATA_DIR, "title.txt")
+
+DEFAULT_TITLE = "Список людей"
 
 if not TOKEN:
     raise RuntimeError("Не задан BOT_TOKEN в Railway Variables!")
@@ -37,13 +41,61 @@ dp = Dispatcher()
 
 
 # =========================
+# ЗАГРУЗКА ЗАГОЛОВКА
+# =========================
+
+def load_title():
+    if os.path.exists(TITLE_FILE):
+        with open(TITLE_FILE, "r", encoding="utf-8") as f:
+            title = f.read().strip()
+            return title if title else DEFAULT_TITLE
+
+    return DEFAULT_TITLE
+
+
+def save_title():
+    temp_file = TITLE_FILE + ".tmp"
+
+    with open(temp_file, "w", encoding="utf-8") as f:
+        f.write(list_title)
+
+    os.replace(temp_file, TITLE_FILE)
+
+
+list_title = load_title()
+
+
+# =========================
+# НОРМАЛИЗАЦИЯ ИМЕНИ
+# =========================
+
+def normalize_name(name):
+    return " ".join(
+        name.strip().lstrip("@").split()
+    ).casefold()
+
+
+# =========================
 # РАБОТА СО СПИСКОМ
 # =========================
 
 def load_people():
     if os.path.exists(FILE):
         with open(FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
+            loaded = json.load(f)
+
+        unique_people = []
+        seen = set()
+
+        for person in loaded:
+            key = normalize_name(person)
+
+            if key and key not in seen:
+                unique_people.append(person)
+                seen.add(key)
+
+        return unique_people
+
     return []
 
 
@@ -51,7 +103,12 @@ def save_people():
     temp_file = FILE + ".tmp"
 
     with open(temp_file, "w", encoding="utf-8") as f:
-        json.dump(people, f, ensure_ascii=False, indent=4)
+        json.dump(
+            people,
+            f,
+            ensure_ascii=False,
+            indent=4
+        )
 
     os.replace(temp_file, FILE)
 
@@ -80,10 +137,14 @@ def is_admin(message: Message):
 async def show_list(message: Message):
 
     if not people:
-        await message.answer("📋 Список пока пуст.")
+        await message.answer(
+            f"📋 <b>{escape(list_title)}</b>\n\n"
+            "Список пока пуст.",
+            parse_mode="HTML"
+        )
         return
 
-    result = "📋 <b>Список людей:</b>\n\n"
+    result = f"📋 <b>{escape(list_title)}</b>\n\n"
 
     for i, person in enumerate(people, 1):
         result += f"{i}. {escape(person)}\n"
@@ -108,8 +169,12 @@ async def add_person(message: Message, command: CommandObject):
         await message.answer("Используй: /add Имя")
         return
 
-    if name.casefold() in [p.casefold() for p in people]:
-        await message.answer("⚠️ Этот человек уже есть в списке.")
+    new_key = normalize_name(name)
+
+    if new_key in [normalize_name(p) for p in people]:
+        await message.answer(
+            "⚠️ Этот человек уже есть в списке!"
+        )
         return
 
     people.append(name)
@@ -138,8 +203,10 @@ async def remove_person(message: Message, command: CommandObject):
         await message.answer("Используй: /remove Имя")
         return
 
+    target = normalize_name(name)
+
     for person in people:
-        if person.casefold() == name.casefold():
+        if normalize_name(person) == target:
             people.remove(person)
             save_people()
 
@@ -149,7 +216,9 @@ async def remove_person(message: Message, command: CommandObject):
             )
             return
 
-    await message.answer("⚠️ Такого человека нет в списке.")
+    await message.answer(
+        "⚠️ Такого человека нет в списке."
+    )
 
 
 # =========================
@@ -166,7 +235,64 @@ async def clear_list(message: Message):
     people.clear()
     save_people()
 
-    await message.answer("🗑 Список полностью очищен!")
+    await message.answer(
+        "🗑 Список полностью очищен!"
+    )
+
+
+# =========================
+# ИЗМЕНИТЬ ЗАГОЛОВОК
+# ТОЛЬКО АДМИНЫ
+# =========================
+
+@dp.message(Command("title"))
+async def change_title(message: Message, command: CommandObject):
+
+    global list_title
+
+    if not is_admin(message):
+        return
+
+    new_title = (command.args or "").strip()
+
+    if not new_title:
+        await message.answer(
+            "Используй: /title Новое название"
+        )
+        return
+
+    if len(new_title) > 100:
+        await message.answer(
+            "⚠️ Заголовок не должен быть длиннее 100 символов."
+        )
+        return
+
+    list_title = new_title
+    save_title()
+
+    await message.answer(
+        f"✅ Заголовок списка изменён!\n\n"
+        f"📋 <b>{escape(list_title)}</b>",
+        parse_mode="HTML"
+    )
+
+
+# =========================
+# ПОКАЗАТЬ ТЕКУЩИЙ ЗАГОЛОВОК
+# ТОЛЬКО АДМИНЫ
+# =========================
+
+@dp.message(Command("gettitle"))
+async def get_title(message: Message):
+
+    if not is_admin(message):
+        return
+
+    await message.answer(
+        f"📋 Текущий заголовок:\n"
+        f"<b>{escape(list_title)}</b>",
+        parse_mode="HTML"
+    )
 
 
 # =========================
@@ -174,8 +300,11 @@ async def clear_list(message: Message):
 # =========================
 
 async def main():
+
     print("Бот запущен!")
     print(f"Администраторов: {len(ADMINS)}")
+    print(f"Людей в списке: {len(people)}")
+    print(f"Заголовок: {list_title}")
     print(f"Файл данных: {FILE}")
 
     await dp.start_polling(bot)
