@@ -576,10 +576,10 @@ async def get_title(message: Message):
 
 @dp.message(Command("myid"))
 async def show_my_id(message: Message):
-    await message.answer(
+    await message.answer(    
         f"Твой Telegram ID: {message.from_user.id}\n"
         f"ID администраторов: {ADMINS}\n"
-        f"Ты администратор: {is_admin(message)}"
+        f"Ты администратор: {is_admin(message)}")
 
 
 # ==========================================
