@@ -1,4 +1,4 @@
-
+import time
 import asyncio
 import json
 import os
@@ -18,13 +18,17 @@ TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID_1 = int(os.getenv("ADMIN_ID_1", "0"))
 ADMIN_ID_2 = int(os.getenv("ADMIN_ID_2", "0"))
 
-ADMINS = [
+# Время последнего использования /list
+list_cooldowns = {}
+
+LIST_COOLDOWN = 5 * 60  # 5 минут
+
+ADMINS = {
     admin_id
     for admin_id in [ADMIN_ID_1, ADMIN_ID_2]
     if admin_id != 0
-]
+}
 
-# ПОСТОЯННОЕ ХРАНИЛИЩЕ RAILWAY
 DATA_DIR = os.getenv("DATA_DIR", "/data")
 os.makedirs(DATA_DIR, exist_ok=True)
 
@@ -41,14 +45,13 @@ dp = Dispatcher()
 
 
 # =========================
-# ЗАГРУЗКА ЗАГОЛОВКА
+# ЗАГОЛОВОК СПИСКА
 # =========================
 
 def load_title():
     if os.path.exists(TITLE_FILE):
         with open(TITLE_FILE, "r", encoding="utf-8") as f:
-            title = f.read().strip()
-            return title if title else DEFAULT_TITLE
+            return f.read().strip() or DEFAULT_TITLE
 
     return DEFAULT_TITLE
 
@@ -66,37 +69,68 @@ list_title = load_title()
 
 
 # =========================
-# НОРМАЛИЗАЦИЯ ИМЕНИ
+# НОРМАЛИЗАЦИЯ ЗАПИСЕЙ
 # =========================
 
 def normalize_name(name):
-    return " ".join(
-        name.strip().lstrip("@").split()
-    ).casefold()
+    return " ".join(name.strip().split()).casefold()
 
 
 # =========================
-# РАБОТА СО СПИСКОМ
+# ЗАГРУЗКА СПИСКА
 # =========================
 
 def load_people():
-    if os.path.exists(FILE):
-        with open(FILE, "r", encoding="utf-8") as f:
-            loaded = json.load(f)
+    if not os.path.exists(FILE):
+        return []
 
-        unique_people = []
-        seen = set()
+    with open(FILE, "r", encoding="utf-8") as f:
+        loaded = json.load(f)
 
-        for person in loaded:
-            key = normalize_name(person)
+    unique_people = []
+    seen = set()
 
-            if key and key not in seen:
-                unique_people.append(person)
-                seen.add(key)
+    for item in loaded:
 
-        return unique_people
+        # Поддержка старого формата people.json
+        if isinstance(item, str):
+            person = {
+                "score": 0,
+                "text": item
+            }
 
-    return []
+        elif isinstance(item, dict):
+            person = {
+                "score": int(item.get("score", 0)),
+                "text": str(item.get("text", "")).strip()
+            }
+
+        else:
+            continue
+
+        key = normalize_name(person["text"])
+
+        if not key or key in seen:
+            continue
+
+        unique_people.append(person)
+        seen.add(key)
+
+    return unique_people
+
+
+people = load_people()
+
+
+# =========================
+# СОРТИРОВКА И СОХРАНЕНИЕ
+# =========================
+
+def sort_people():
+    people.sort(
+        key=lambda person: person["score"],
+        reverse=True
+    )
 
 
 def save_people():
@@ -113,7 +147,9 @@ def save_people():
     os.replace(temp_file, FILE)
 
 
-people = load_people()
+# Сортировка и сохранение при запуске
+sort_people()
+save_people()
 
 
 # =========================
@@ -128,14 +164,35 @@ def is_admin(message: Message):
     )
 
 
-# =========================
-# ПОКАЗАТЬ СПИСОК
-# ДОСТУПНО ВСЕМ
-# =========================
-
 @dp.message(Command("list"))
 async def show_list(message: Message):
 
+    user_id = message.from_user.id if message.from_user else None
+
+    # Администраторы без ограничений
+    if user_id not in ADMINS:
+
+        if user_id is None:
+            return
+
+        now = time.time()
+        last_used = list_cooldowns.get(user_id, 0)
+
+        remaining = LIST_COOLDOWN - (now - last_used)
+
+        if remaining > 0:
+            minutes = int(remaining // 60)
+            seconds = int(remaining % 60)
+
+            await message.answer(
+                f"⏳ Следующий просмотр списка будет доступен "
+                f"через {minutes} мин. {seconds} сек."
+            )
+            return
+
+        list_cooldowns[user_id] = now
+
+    # Показываем список
     if not people:
         await message.answer(
             f"📋 <b>{escape(list_title)}</b>\n\n"
@@ -147,13 +204,16 @@ async def show_list(message: Message):
     result = f"📋 <b>{escape(list_title)}</b>\n\n"
 
     for i, person in enumerate(people, 1):
-        result += f"{i}. {escape(person)}\n"
+        result += (
+            f"{i}. <b>{person['score']}</b> — "
+            f"{escape(person['text'])}\n"
+        )
 
     await message.answer(result, parse_mode="HTML")
 
 
 # =========================
-# ДОБАВИТЬ ЧЕЛОВЕКА
+# ДОБАВИТЬ / ОБНОВИТЬ ЗАПИСЬ
 # ТОЛЬКО АДМИНЫ
 # =========================
 
@@ -163,25 +223,91 @@ async def add_person(message: Message, command: CommandObject):
     if not is_admin(message):
         return
 
-    name = (command.args or "").strip()
+    args = (command.args or "").strip()
 
-    if not name:
-        await message.answer("Используй: /add Имя")
-        return
-
-    new_key = normalize_name(name)
-
-    if new_key in [normalize_name(p) for p in people]:
+    if not args:
         await message.answer(
-            "⚠️ Этот человек уже есть в списке!"
+            "Используй:\n"
+            "/add 220 Содержимое записи"
         )
         return
 
-    people.append(name)
+    parts = args.split(maxsplit=1)
+
+    if len(parts) != 2:
+        await message.answer(
+            "⚠️ Укажи число рейтинга и содержимое.\n\n"
+            "Пример:\n"
+            "/add 220 @username Описание"
+        )
+        return
+
+    try:
+        score = int(parts[0])
+    except ValueError:
+        await message.answer(
+            "⚠️ Первым должно идти целое число!\n\n"
+            "Пример: /add 220 @username Описание"
+        )
+        return
+
+    if score < 0:
+        await message.answer(
+            "⚠️ Число рейтинга не может быть отрицательным."
+        )
+        return
+
+    name = parts[1].strip()
+
+    if not name:
+        await message.answer(
+            "⚠️ Содержимое записи не может быть пустым."
+        )
+        return
+
+    # Проверяем, существует ли такая запись
+    new_key = normalize_name(name)
+
+    for person in people:
+
+        if normalize_name(person["text"]) == new_key:
+
+            old_score = person["score"]
+
+            # Обновляем рейтинг существующей записи
+            person["score"] = score
+
+            sort_people()
+            save_people()
+
+            await message.answer(
+                f"🔄 <b>Рейтинг обновлён!</b>\n\n"
+                f"Было: {old_score}\n"
+                f"Стало: {score}\n\n"
+                f"📋 {escape(name)}",
+                parse_mode="HTML"
+            )
+            return
+
+    # Добавляем новую запись
+    people.append({
+        "score": score,
+        "text": name
+    })
+
+    sort_people()
     save_people()
 
+    position = next(
+        i for i, p in enumerate(people, 1)
+        if normalize_name(p["text"]) == new_key
+    )
+
     await message.answer(
-        f"✅ <b>{escape(name)}</b> добавлен в список!",
+        f"✅ <b>Запись добавлена!</b>\n\n"
+        f"Рейтинг: {score}\n"
+        f"Место в списке: {position}\n"
+        f"📋 {escape(name)}",
         parse_mode="HTML"
     )
 
@@ -200,25 +326,29 @@ async def remove_person(message: Message, command: CommandObject):
     name = (command.args or "").strip()
 
     if not name:
-        await message.answer("Используй: /remove Имя")
+        await message.answer(
+            "Используй: /remove Содержимое записи"
+        )
         return
 
     target = normalize_name(name)
 
     for person in people:
-        if normalize_name(person) == target:
+
+        if normalize_name(person["text"]) == target:
+
+            removed = person["text"]
             people.remove(person)
+
             save_people()
 
             await message.answer(
-                f"🗑 <b>{escape(person)}</b> удалён из списка!",
+                f"🗑 <b>{escape(removed)}</b> удалён из списка!",
                 parse_mode="HTML"
             )
             return
 
-    await message.answer(
-        "⚠️ Такого человека нет в списке."
-    )
+    await message.answer("⚠️ Такой записи нет в списке.")
 
 
 # =========================
@@ -235,9 +365,7 @@ async def clear_list(message: Message):
     people.clear()
     save_people()
 
-    await message.answer(
-        "🗑 Список полностью очищен!"
-    )
+    await message.answer("🗑 Список полностью очищен!")
 
 
 # =========================
@@ -263,22 +391,25 @@ async def change_title(message: Message, command: CommandObject):
 
     if len(new_title) > 100:
         await message.answer(
-            "⚠️ Заголовок не должен быть длиннее 100 символов."
+            "⚠️ Максимальная длина заголовка — 100 символов."
         )
         return
 
+    old_title = list_title
     list_title = new_title
+
     save_title()
 
     await message.answer(
-        f"✅ Заголовок списка изменён!\n\n"
-        f"📋 <b>{escape(list_title)}</b>",
+        f"✅ Заголовок изменён!\n\n"
+        f"Было: {escape(old_title)}\n"
+        f"Стало: <b>{escape(list_title)}</b>",
         parse_mode="HTML"
     )
 
 
 # =========================
-# ПОКАЗАТЬ ТЕКУЩИЙ ЗАГОЛОВОК
+# ПОКАЗАТЬ ЗАГОЛОВОК
 # ТОЛЬКО АДМИНЫ
 # =========================
 
@@ -303,7 +434,7 @@ async def main():
 
     print("Бот запущен!")
     print(f"Администраторов: {len(ADMINS)}")
-    print(f"Людей в списке: {len(people)}")
+    print(f"Записей в списке: {len(people)}")
     print(f"Заголовок: {list_title}")
     print(f"Файл данных: {FILE}")
 
