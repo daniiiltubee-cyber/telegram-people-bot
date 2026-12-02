@@ -465,6 +465,12 @@ async def receive_person(message: Message):
 # УДАЛИТЬ ЗАПИСЬ
 # ==========================================
 
+
+# ==========================================
+# УДАЛИТЬ ЗАПИСЬ
+# ПО НОМЕРУ, USERNAME ИЛИ ЧАСТИ ТЕКСТА
+# ==========================================
+
 @dp.message(Command("remove"))
 async def remove_person(message: Message, command: CommandObject):
 
@@ -474,34 +480,94 @@ async def remove_person(message: Message, command: CommandObject):
     name = (command.args or "").strip()
 
     if not name:
-
         await message.answer(
-            "Используй: /remove Текст записи"
+            "Используй:\n\n"
+            "/remove 4 — удалить запись №4\n"
+            "/remove @ME — поиск по username\n"
+            "/remove amdawd — поиск по тексту"
         )
-
         return
 
-    target = normalize_name(name)
+    # 1. УДАЛЕНИЕ ПО НОМЕРУ
+    if name.isdigit():
 
-    for person in people:
+        number = int(name)
 
-        if normalize_name(person["text"]) == target:
+        if 1 <= number <= len(people):
 
-            removed = person["text"]
-
-            people.remove(person)
-
+            removed = people.pop(number - 1)
             save_people()
 
             await message.answer(
-                f"🗑 <b>{escape(removed)}</b> удалён!",
+                "🗑 <b>Запись удалена!</b>\n\n"
+                f"{escape(removed['text'])}",
                 parse_mode="HTML"
             )
-
             return
 
+    # 2. ПОИСК ПО ТЕКСТУ И USERNAME
+    target = normalize_name(name)
+
+    # Сначала ищем полное совпадение
+    matches = [
+        (i, person)
+        for i, person in enumerate(people, 1)
+        if normalize_name(person["text"]) == target
+    ]
+
+    # Если полного совпадения нет — ищем часть текста
+    if not matches:
+
+        matches = [
+            (i, person)
+            for i, person in enumerate(people, 1)
+            if target in normalize_name(person["text"])
+        ]
+
+    # Ничего не найдено
+    if not matches:
+
+        await message.answer(
+            f"⚠️ Запись по запросу "
+            f"<b>{escape(name)}</b> не найдена.",
+            parse_mode="HTML"
+        )
+        return
+
+    # Несколько совпадений — просим уточнить номер
+    if len(matches) > 1:
+
+        result = "🔎 <b>Найдено несколько записей:</b>\n\n"
+
+        for number, person in matches:
+
+            result += (
+                f"<b>{number}.</b> "
+                f"{escape(person['text'][:150])}\n\n"
+            )
+
+        result += (
+            "Уточни номер:\n"
+            "Например: /remove 4"
+        )
+
+        await message.answer(
+            result,
+            parse_mode="HTML"
+        )
+        return
+
+    # Удаляем единственное совпадение
+    position, person = matches[0]
+
+    removed = people.pop(position - 1)
+
+    save_people()
+
     await message.answer(
-        "⚠️ Такой записи нет в списке."
+        "🗑 <b>Запись удалена!</b>\n\n"
+        f"{escape(removed['text'])}",
+        parse_mode="HTML"
     )
 
 
