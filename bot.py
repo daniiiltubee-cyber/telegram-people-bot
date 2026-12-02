@@ -288,7 +288,7 @@ async def show_list(message: Message):
     for i, person in enumerate(people, 1):
 
        result += (
-    f"{i}. {person['html']}\n"
+    f"{i}. {person['html']}\n\n"
     )
 
     # Telegram ограничивает длину одного сообщения.
