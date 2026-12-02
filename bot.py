@@ -16,8 +16,19 @@ from aiogram.types import Message
 
 TOKEN = os.getenv("BOT_TOKEN")
 
-ADMIN_ID_1 = int(os.getenv("ADMIN_ID_1", "0"))
-ADMIN_ID_2 = int(os.getenv("ADMIN_ID_2", "0"))
+
+def get_admin_id(variable):
+    value = os.getenv(variable, "").strip()
+    if not value:
+        return 0
+    try:
+        return int(value)
+    except ValueError:
+        raise RuntimeError(f"Переменная {variable} должна содержать Telegram ID!")
+
+
+ADMIN_ID_1 = get_admin_id("ADMIN_ID_1")
+ADMIN_ID_2 = get_admin_id("ADMIN_ID_2")
 
 ADMINS = {
     admin_id
@@ -25,7 +36,13 @@ ADMINS = {
     if admin_id != 0
 }
 
-# Постоянное хранилище Railway Volume
+if not TOKEN:
+    raise RuntimeError("Не задан BOT_TOKEN в Railway Variables!")
+
+if not ADMINS:
+    raise RuntimeError("Не заданы ADMIN_ID_1 и ADMIN_ID_2 в Railway Variables!")
+
+# Railway Volume должен быть подключён к /data
 DATA_DIR = os.getenv("DATA_DIR", "/data")
 os.makedirs(DATA_DIR, exist_ok=True)
 
@@ -34,15 +51,9 @@ TITLE_FILE = os.path.join(DATA_DIR, "title.txt")
 
 DEFAULT_TITLE = "Список людей"
 
-# Ограничение просмотра списка
 LIST_COOLDOWN = 5 * 60
 list_cooldowns = {}
-
-# Ожидающие добавления
 pending_add = {}
-
-if not TOKEN:
-    raise RuntimeError("Не задан BOT_TOKEN в Railway Variables!")
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
@@ -53,9 +64,12 @@ dp = Dispatcher()
 # ==========================================
 
 def load_title():
-    if os.path.exists(TITLE_FILE):
-        with open(TITLE_FILE, "r", encoding="utf-8") as f:
-            return f.read().strip() or DEFAULT_TITLE
+    try:
+        if os.path.exists(TITLE_FILE):
+            with open(TITLE_FILE, "r", encoding="utf-8") as f:
+                return f.read().strip() or DEFAULT_TITLE
+    except Exception as e:
+        print(f"Ошибка загрузки заголовка: {e}")
 
     return DEFAULT_TITLE
 
@@ -77,7 +91,7 @@ list_title = load_title()
 # ==========================================
 
 def normalize_name(name):
-    return " ".join(name.strip().split()).casefold()
+    return " ".join(str(name).strip().split()).casefold()
 
 
 # ==========================================
@@ -89,63 +103,76 @@ def load_people():
     if not os.path.exists(FILE):
         return []
 
-    with open(FILE, "r", encoding="utf-8") as f:
-        loaded = json.load(f)
+    try:
+        with open(FILE, "r", encoding="utf-8") as f:
+            loaded = json.load(f)
 
-    unique_people = []
-    seen = set()
+        if not isinstance(loaded, list):
+            print("Ошибка: people.json должен содержать список.")
+            return []
 
-    for item in loaded:
+        unique_people = []
+        seen = set()
 
-        # Поддержка старого формата
-        if isinstance(item, str):
-            text = item.strip()
+        for item in loaded:
 
-            person = {
-                "score": 0,
-                "text": text,
-                "html": escape(text)
-            }
+            if isinstance(item, str):
+                text = item.strip()
 
-        elif isinstance(item, dict):
+                person = {
+                    "score": 0,
+                    "text": text,
+                    "html": escape(text)
+                }
 
-            text = str(item.get("text", "")).strip()
+            elif isinstance(item, dict):
 
-            if not text:
-                continue
+                text = str(item.get("text", "")).strip()
 
-            old_url = str(item.get("url", "")).strip()
+                if not text:
+                    continue
 
-            if item.get("html"):
-                html_text = str(item["html"])
+                old_url = str(item.get("url", "")).strip()
 
-            elif old_url:
-                html_text = (
-                    f'<a href="{escape(old_url, quote=True)}">'
-                    f'{escape(text)}</a>'
-                )
+                if item.get("html"):
+                    html_text = str(item["html"])
+
+                elif old_url:
+                    html_text = (
+                        f'<a href="{escape(old_url, quote=True)}">'
+                        f'{escape(text)}</a>'
+                    )
+
+                else:
+                    html_text = escape(text)
+
+                try:
+                    score = int(item.get("score", 0))
+                except (ValueError, TypeError):
+                    score = 0
+
+                person = {
+                    "score": score,
+                    "text": text,
+                    "html": html_text
+                }
 
             else:
-                html_text = escape(text)
+                continue
 
-            person = {
-                "score": int(item.get("score", 0)),
-                "text": text,
-                "html": html_text
-            }
+            key = normalize_name(person["text"])
 
-        else:
-            continue
+            if not key or key in seen:
+                continue
 
-        key = normalize_name(person["text"])
+            unique_people.append(person)
+            seen.add(key)
 
-        if not key or key in seen:
-            continue
+        return unique_people
 
-        unique_people.append(person)
-        seen.add(key)
-
-    return unique_people
+    except Exception as e:
+        print(f"Ошибка загрузки people.json: {e}")
+        raise
 
 
 people = load_people()
@@ -156,7 +183,6 @@ people = load_people()
 # ==========================================
 
 def sort_people():
-
     people.sort(
         key=lambda person: person["score"],
         reverse=True
@@ -168,7 +194,6 @@ def save_people():
     temp_file = FILE + ".tmp"
 
     with open(temp_file, "w", encoding="utf-8") as f:
-
         json.dump(
             people,
             f,
@@ -180,7 +205,6 @@ def save_people():
 
 
 sort_people()
-save_people()
 
 
 # ==========================================
@@ -197,13 +221,10 @@ def is_admin(message: Message):
 
 
 # ==========================================
-# ПОЛУЧЕНИЕ ФОРМАТИРОВАННОГО ТЕКСТА
+# ПОЛУЧЕНИЕ ТЕКСТА И HTML
 # ==========================================
 
 def get_formatted_message(message: Message):
-
-    # Telegram entities автоматически преобразуются
-    # в HTML, включая встроенные гиперссылки.
 
     if message.text:
         plain_text = message.text
@@ -223,8 +244,7 @@ def get_formatted_message(message: Message):
 
 
 # ==========================================
-# ПОКАЗАТЬ СПИСОК
-# ДОСТУПНО ВСЕМ
+# /LIST — ПОКАЗАТЬ СПИСОК
 # ==========================================
 
 @dp.message(Command("list"))
@@ -232,16 +252,13 @@ async def show_list(message: Message):
 
     user_id = message.from_user.id if message.from_user else None
 
-    # Администраторы без ограничений
     if user_id not in ADMINS:
 
         if user_id is None:
             return
 
         now = time.time()
-
         last_used = list_cooldowns.get(user_id, 0)
-
         remaining = LIST_COOLDOWN - (now - last_used)
 
         if remaining > 0:
@@ -253,7 +270,6 @@ async def show_list(message: Message):
                 f"⏳ Следующий просмотр доступен "
                 f"через {minutes} мин. {seconds} сек."
             )
-
             return
 
         list_cooldowns[user_id] = now
@@ -265,7 +281,6 @@ async def show_list(message: Message):
             "Список пока пуст.",
             parse_mode="HTML"
         )
-
         return
 
     result = f"📋 <b>{escape(list_title)}</b>\n\n"
@@ -277,16 +292,32 @@ async def show_list(message: Message):
             f"{person['html']}\n"
         )
 
-    await message.answer(
-        result,
-        parse_mode="HTML",
-        disable_web_page_preview=True
-    )
+    # Telegram ограничивает длину одного сообщения.
+    # Разбиваем список на отдельные сообщения.
+    chunks = []
+    current = ""
+
+    for line in result.splitlines(keepends=True):
+
+        if len(current) + len(line) > 3800 and current:
+            chunks.append(current)
+            current = ""
+
+        current += line
+
+    if current:
+        chunks.append(current)
+
+    for chunk in chunks:
+        await message.answer(
+            chunk,
+            parse_mode="HTML",
+            disable_web_page_preview=True
+        )
 
 
 # ==========================================
-# НАЧАТЬ ДОБАВЛЕНИЕ
-# ТОЛЬКО АДМИНЫ
+# /ADD — НАЧАТЬ ДОБАВЛЕНИЕ
 # ==========================================
 
 @dp.message(Command("add"))
@@ -298,51 +329,43 @@ async def add_person(message: Message, command: CommandObject):
     args = (command.args or "").strip()
 
     if not args:
-
         await message.answer(
             "Используй: /add 220\n\n"
             "После этого отправь готовое сообщение "
             "со встроенными ссылками."
         )
-
         return
 
     try:
         score = int(args)
-
     except ValueError:
-
         await message.answer(
-            "⚠️ Укажи только целое число рейтинга.\n\n"
+            "⚠️ Укажи только целое число.\n\n"
             "Пример: /add 220"
         )
-
         return
 
     if score < 0:
-
         await message.answer(
             "⚠️ Рейтинг не может быть отрицательным."
         )
-
         return
 
     user_id = message.from_user.id
-
     pending_add[user_id] = score
 
     await message.answer(
         f"✍️ Отправь следующим сообщением запись "
         f"с рейтингом <b>{score}</b>.\n\n"
         "Я сохраню текст, форматирование "
-        "и все встроенные ссылки.\n\n"
+        "и встроенные ссылки.\n\n"
         "Для отмены отправь /cancel.",
         parse_mode="HTML"
     )
 
 
 # ==========================================
-# ОТМЕНИТЬ ДОБАВЛЕНИЕ
+# /CANCEL — ОТМЕНИТЬ ДОБАВЛЕНИЕ
 # ==========================================
 
 @dp.message(Command("cancel"))
@@ -354,32 +377,200 @@ async def cancel_add(message: Message):
     user_id = message.from_user.id
 
     if user_id in pending_add:
-
         del pending_add[user_id]
-
-        await message.answer(
-            "❌ Добавление отменено."
-        )
-
+        await message.answer("❌ Добавление отменено.")
     else:
+        await message.answer("Нет ожидающего добавления.")
 
-        await message.answer(
-            "Нет ожидающего добавления."
-        )
+
+# ==========================================
+# /MYID — ПРОВЕРИТЬ ID И ПРАВА
+# ==========================================
 
 @dp.message(Command("myid"))
 async def show_my_id(message: Message):
 
+    user_id = message.from_user.id if message.from_user else 0
+
     await message.answer(
-        f"Твой Telegram ID: {message.from_user.id}\n"
+        f"Твой Telegram ID: {user_id}\n"
         f"ID администраторов: {ADMINS}\n"
         f"Ты администратор: {is_admin(message)}"
     )
 
 
+# ==========================================
+# /REMOVE — УДАЛИТЬ ЗАПИСЬ
+# ==========================================
+
+@dp.message(Command("remove"))
+async def remove_person(message: Message, command: CommandObject):
+
+    if not is_admin(message):
+        return
+
+    name = (command.args or "").strip()
+
+    if not name:
+        await message.answer(
+            "Используй:\n\n"
+            "/remove 4 — удалить запись №4\n"
+            "/remove @ME — поиск по username\n"
+            "/remove amdawd — поиск по тексту"
+        )
+        return
+
+    if name.isdigit():
+
+        number = int(name)
+
+        if 1 <= number <= len(people):
+
+            removed = people.pop(number - 1)
+            save_people()
+
+            await message.answer(
+                "🗑 <b>Запись удалена!</b>\n\n"
+                f"{escape(removed['text'])}",
+                parse_mode="HTML"
+            )
+            return
+
+        await message.answer(
+            f"⚠️ Записи под номером {number} нет."
+        )
+        return
+
+    target = normalize_name(name)
+
+    matches = [
+        (i, person)
+        for i, person in enumerate(people, 1)
+        if normalize_name(person["text"]) == target
+    ]
+
+    if not matches:
+        matches = [
+            (i, person)
+            for i, person in enumerate(people, 1)
+            if target in normalize_name(person["text"])
+        ]
+
+    if not matches:
+        await message.answer(
+            f"⚠️ Запись по запросу "
+            f"<b>{escape(name)}</b> не найдена.",
+            parse_mode="HTML"
+        )
+        return
+
+    if len(matches) > 1:
+
+        result = "🔎 <b>Найдено несколько записей:</b>\n\n"
+
+        for number, person in matches:
+            result += (
+                f"<b>{number}.</b> "
+                f"{escape(person['text'][:150])}\n\n"
+            )
+
+        result += "Уточни номер: /remove 4"
+
+        await message.answer(
+            result,
+            parse_mode="HTML"
+        )
+        return
+
+    position, person = matches[0]
+    removed = people.pop(position - 1)
+
+    save_people()
+
+    await message.answer(
+        "🗑 <b>Запись удалена!</b>\n\n"
+        f"{escape(removed['text'])}",
+        parse_mode="HTML"
+    )
+
 
 # ==========================================
-# ПОЛУЧИТЬ СООБЩЕНИЕ И СОХРАНИТЬ ССЫЛКИ
+# /CLEAR — ОЧИСТИТЬ СПИСОК
+# ==========================================
+
+@dp.message(Command("clear"))
+async def clear_list(message: Message):
+
+    if not is_admin(message):
+        return
+
+    people.clear()
+    save_people()
+
+    await message.answer(
+        "🗑 Список полностью очищен!"
+    )
+
+
+# ==========================================
+# /TITLE — ИЗМЕНИТЬ ЗАГОЛОВОК
+# ==========================================
+
+@dp.message(Command("title"))
+async def change_title(message: Message, command: CommandObject):
+
+    global list_title
+
+    if not is_admin(message):
+        return
+
+    new_title = (command.args or "").strip()
+
+    if not new_title:
+        await message.answer(
+            "Используй: /title Новое название"
+        )
+        return
+
+    if len(new_title) > 100:
+        await message.answer(
+            "⚠️ Максимум 100 символов."
+        )
+        return
+
+    old_title = list_title
+    list_title = new_title
+
+    save_title()
+
+    await message.answer(
+        "✅ Заголовок изменён!\n\n"
+        f"Было: {escape(old_title)}\n"
+        f"Стало: <b>{escape(list_title)}</b>",
+        parse_mode="HTML"
+    )
+
+
+# ==========================================
+# /GETTITLE — ПОСМОТРЕТЬ ЗАГОЛОВОК
+# ==========================================
+
+@dp.message(Command("gettitle"))
+async def get_title(message: Message):
+
+    if not is_admin(message):
+        return
+
+    await message.answer(
+        "📋 Текущий заголовок:\n"
+        f"<b>{escape(list_title)}</b>",
+        parse_mode="HTML"
+    )
+
+
+# ==========================================
+# ОБЩИЙ ОБРАБОТЧИК ДОБАВЛЕНИЯ
+# ВАЖНО: ОН ДОЛЖЕН БЫТЬ ПОСЛЕДНИМ!
 # ==========================================
 
 @dp.message()
@@ -396,22 +587,23 @@ async def receive_person(message: Message):
     if user_id not in pending_add:
         return
 
+    # Не сохраняем команды как записи
+    if message.text and message.text.startswith("/"):
+        return
+
     plain_text, html_text = get_formatted_message(message)
 
     if not plain_text:
-
         await message.answer(
             "⚠️ Пришли текстовое сообщение "
             "или изображение с подписью."
         )
-
         return
 
     score = pending_add[user_id]
-
     new_key = normalize_name(plain_text)
 
-    # Проверка существующих записей
+    # Если запись уже существует — обновляем её
     for person in people:
 
         if normalize_name(person["text"]) == new_key:
@@ -432,10 +624,9 @@ async def receive_person(message: Message):
                 "Текст, форматирование и ссылки сохранены.",
                 parse_mode="HTML"
             )
-
             return
 
-    # Добавление новой записи
+    # Добавляем новую запись
     people.append({
         "score": score,
         "text": plain_text,
@@ -457,196 +648,6 @@ async def receive_person(message: Message):
         f"Рейтинг: {score}\n"
         f"Место в списке: {position}\n\n"
         "Текст, форматирование и ссылки сохранены.",
-        parse_mode="HTML"
-    )
-
-
-# ==========================================
-# УДАЛИТЬ ЗАПИСЬ
-# ==========================================
-
-
-# ==========================================
-# УДАЛИТЬ ЗАПИСЬ
-# ПО НОМЕРУ, USERNAME ИЛИ ЧАСТИ ТЕКСТА
-# ==========================================
-
-@dp.message(Command("remove"))
-async def remove_person(message: Message, command: CommandObject):
-
-    if not is_admin(message):
-        return
-
-    name = (command.args or "").strip()
-
-    if not name:
-        await message.answer(
-            "Используй:\n\n"
-            "/remove 4 — удалить запись №4\n"
-            "/remove @ME — поиск по username\n"
-            "/remove amdawd — поиск по тексту"
-        )
-        return
-
-    # 1. УДАЛЕНИЕ ПО НОМЕРУ
-    if name.isdigit():
-
-        number = int(name)
-
-        if 1 <= number <= len(people):
-
-            removed = people.pop(number - 1)
-            save_people()
-
-            await message.answer(
-                "🗑 <b>Запись удалена!</b>\n\n"
-                f"{escape(removed['text'])}",
-                parse_mode="HTML"
-            )
-            return
-
-    # 2. ПОИСК ПО ТЕКСТУ И USERNAME
-    target = normalize_name(name)
-
-    # Сначала ищем полное совпадение
-    matches = [
-        (i, person)
-        for i, person in enumerate(people, 1)
-        if normalize_name(person["text"]) == target
-    ]
-
-    # Если полного совпадения нет — ищем часть текста
-    if not matches:
-
-        matches = [
-            (i, person)
-            for i, person in enumerate(people, 1)
-            if target in normalize_name(person["text"])
-        ]
-
-    # Ничего не найдено
-    if not matches:
-
-        await message.answer(
-            f"⚠️ Запись по запросу "
-            f"<b>{escape(name)}</b> не найдена.",
-            parse_mode="HTML"
-        )
-        return
-
-    # Несколько совпадений — просим уточнить номер
-    if len(matches) > 1:
-
-        result = "🔎 <b>Найдено несколько записей:</b>\n\n"
-
-        for number, person in matches:
-
-            result += (
-                f"<b>{number}.</b> "
-                f"{escape(person['text'][:150])}\n\n"
-            )
-
-        result += (
-            "Уточни номер:\n"
-            "Например: /remove 4"
-        )
-
-        await message.answer(
-            result,
-            parse_mode="HTML"
-        )
-        return
-
-    # Удаляем единственное совпадение
-    position, person = matches[0]
-
-    removed = people.pop(position - 1)
-
-    save_people()
-
-    await message.answer(
-        "🗑 <b>Запись удалена!</b>\n\n"
-        f"{escape(removed['text'])}",
-        parse_mode="HTML"
-    )
-
-
-# ==========================================
-# ОЧИСТИТЬ СПИСОК
-# ==========================================
-
-@dp.message(Command("clear"))
-async def clear_list(message: Message):
-
-    if not is_admin(message):
-        return
-
-    people.clear()
-
-    save_people()
-
-    await message.answer(
-        "🗑 Список полностью очищен!"
-    )
-
-
-# ==========================================
-# ИЗМЕНИТЬ ЗАГОЛОВОК
-# ==========================================
-
-@dp.message(Command("title"))
-async def change_title(message: Message, command: CommandObject):
-
-    global list_title
-
-    if not is_admin(message):
-        return
-
-    new_title = (command.args or "").strip()
-
-    if not new_title:
-
-        await message.answer(
-            "Используй: /title Новое название"
-        )
-
-        return
-
-    if len(new_title) > 100:
-
-        await message.answer(
-            "⚠️ Максимум 100 символов."
-        )
-
-        return
-
-    old_title = list_title
-
-    list_title = new_title
-
-    save_title()
-
-    await message.answer(
-        "✅ Заголовок изменён!\n\n"
-        f"Было: {escape(old_title)}\n"
-        f"Стало: <b>{escape(list_title)}</b>",
-        parse_mode="HTML"
-    )
-
-
-# ==========================================
-# ПОСМОТРЕТЬ ЗАГОЛОВОК
-# ==========================================
-
-@dp.message(Command("gettitle"))
-async def get_title(message: Message):
-
-    if not is_admin(message):
-        return
-
-    await message.answer(
-        "📋 Текущий заголовок:\n"
-        f"<b>{escape(list_title)}</b>",
         parse_mode="HTML"
     )
 
