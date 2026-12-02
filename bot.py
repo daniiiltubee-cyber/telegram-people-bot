@@ -367,6 +367,16 @@ async def cancel_add(message: Message):
             "Нет ожидающего добавления."
         )
 
+@dp.message(Command("myid"))
+async def show_my_id(message: Message):
+
+    await message.answer(
+        f"Твой Telegram ID: {message.from_user.id}\n"
+        f"ID администраторов: {ADMINS}\n"
+        f"Ты администратор: {is_admin(message)}"
+    )
+
+
 
 # ==========================================
 # ПОЛУЧИТЬ СООБЩЕНИЕ И СОХРАНИТЬ ССЫЛКИ
@@ -573,13 +583,6 @@ async def get_title(message: Message):
         f"<b>{escape(list_title)}</b>",
         parse_mode="HTML"
     )
-
-@dp.message(Command("myid"))
-async def show_my_id(message: Message):
-    await message.answer(    
-        f"Твой Telegram ID: {message.from_user.id}\n"
-        f"ID администраторов: {ADMINS}\n"
-        f"Ты администратор: {is_admin(message)}")
 
 
 # ==========================================
