@@ -19,12 +19,16 @@ TOKEN = os.getenv("BOT_TOKEN")
 
 def get_admin_id(variable):
     value = os.getenv(variable, "").strip()
+
     if not value:
         return 0
+
     try:
         return int(value)
     except ValueError:
-        raise RuntimeError(f"Переменная {variable} должна содержать Telegram ID!")
+        raise RuntimeError(
+            f"Переменная {variable} должна содержать Telegram ID!"
+        )
 
 
 ADMIN_ID_1 = get_admin_id("ADMIN_ID_1")
@@ -40,9 +44,8 @@ if not TOKEN:
     raise RuntimeError("Не задан BOT_TOKEN в Railway Variables!")
 
 if not ADMINS:
-    raise RuntimeError("Не заданы ADMIN_ID_1 и ADMIN_ID_2 в Railway Variables!")
+    raise RuntimeError("Не заданы ADMIN_ID_1 и ADMIN_ID_2!")
 
-# Railway Volume должен быть подключён к /data
 DATA_DIR = os.getenv("DATA_DIR", "/data")
 os.makedirs(DATA_DIR, exist_ok=True)
 
@@ -94,81 +97,127 @@ def normalize_name(name):
     return " ".join(str(name).strip().split()).casefold()
 
 
+def normalize_year(year):
+    year = str(year).strip()
+
+    if not year.isdigit() or len(year) != 4:
+        return None
+
+    year_number = int(year)
+
+    if year_number < 2000 or year_number > 2100:
+        return None
+
+    return str(year_number)
+
+
 # ==========================================
-# ЗАГРУЗКА ЗАПИСЕЙ
+# ЗАГРУЗКА ДАННЫХ
 # ==========================================
+
+def prepare_person(item):
+    if isinstance(item, str):
+        text = item.strip()
+
+        if not text:
+            return None
+
+        return {
+            "score": 0,
+            "text": text,
+            "html": escape(text)
+        }
+
+    if not isinstance(item, dict):
+        return None
+
+    text = str(item.get("text", "")).strip()
+
+    if not text:
+        return None
+
+    old_url = str(item.get("url", "")).strip()
+
+    if item.get("html"):
+        html_text = str(item["html"])
+
+    elif old_url:
+        html_text = (
+            f'<a href="{escape(old_url, quote=True)}">'
+            f'{escape(text)}</a>'
+        )
+
+    else:
+        html_text = escape(text)
+
+    try:
+        score = int(item.get("score", 0))
+    except (ValueError, TypeError):
+        score = 0
+
+    return {
+        "score": score,
+        "text": text,
+        "html": html_text
+    }
+
 
 def load_people():
 
     if not os.path.exists(FILE):
-        return []
+        return {}
 
     try:
         with open(FILE, "r", encoding="utf-8") as f:
             loaded = json.load(f)
 
-        if not isinstance(loaded, list):
-            print("Ошибка: people.json должен содержать список.")
-            return []
+        # ПЕРЕНОС СТАРОГО ФОРМАТА
+        # Все старые записи попадут в 2026 год.
 
-        unique_people = []
-        seen = set()
+        if isinstance(loaded, list):
+            print("Обнаружен старый формат. Переносим в 2026 год.")
 
-        for item in loaded:
+            result = {"2026": []}
 
-            if isinstance(item, str):
-                text = item.strip()
+            for item in loaded:
+                person = prepare_person(item)
 
-                person = {
-                    "score": 0,
-                    "text": text,
-                    "html": escape(text)
-                }
+                if person:
+                    result["2026"].append(person)
 
-            elif isinstance(item, dict):
+            return result
 
-                text = str(item.get("text", "")).strip()
+        if not isinstance(loaded, dict):
+            raise ValueError("Неверный формат people.json")
 
-                if not text:
+        result = {}
+
+        for year, records in loaded.items():
+
+            year = normalize_year(year)
+
+            if not year or not isinstance(records, list):
+                continue
+
+            result[year] = []
+
+            seen = set()
+
+            for item in records:
+                person = prepare_person(item)
+
+                if not person:
                     continue
 
-                old_url = str(item.get("url", "")).strip()
+                key = normalize_name(person["text"])
 
-                if item.get("html"):
-                    html_text = str(item["html"])
+                if not key or key in seen:
+                    continue
 
-                elif old_url:
-                    html_text = (
-                        f'<a href="{escape(old_url, quote=True)}">'
-                        f'{escape(text)}</a>'
-                    )
+                result[year].append(person)
+                seen.add(key)
 
-                else:
-                    html_text = escape(text)
-
-                try:
-                    score = int(item.get("score", 0))
-                except (ValueError, TypeError):
-                    score = 0
-
-                person = {
-                    "score": score,
-                    "text": text,
-                    "html": html_text
-                }
-
-            else:
-                continue
-
-            key = normalize_name(person["text"])
-
-            if not key or key in seen:
-                continue
-
-            unique_people.append(person)
-            seen.add(key)
-
-        return unique_people
+        return result
 
     except Exception as e:
         print(f"Ошибка загрузки people.json: {e}")
@@ -183,10 +232,12 @@ people = load_people()
 # ==========================================
 
 def sort_people():
-    people.sort(
-        key=lambda person: person["score"],
-        reverse=True
-    )
+
+    for year in people:
+        people[year].sort(
+            key=lambda person: person["score"],
+            reverse=True
+        )
 
 
 def save_people():
@@ -245,10 +296,11 @@ def get_formatted_message(message: Message):
 
 # ==========================================
 # /LIST — ПОКАЗАТЬ СПИСОК
+# /LIST 2026 — ПОКАЗАТЬ ОТДЕЛЬНЫЙ ГОД
 # ==========================================
 
 @dp.message(Command("list"))
-async def show_list(message: Message):
+async def show_list(message: Message, command: CommandObject):
 
     user_id = message.from_user.id if message.from_user else None
 
@@ -262,7 +314,6 @@ async def show_list(message: Message):
         remaining = LIST_COOLDOWN - (now - last_used)
 
         if remaining > 0:
-
             minutes = int(remaining // 60)
             seconds = int(remaining % 60)
 
@@ -274,25 +325,64 @@ async def show_list(message: Message):
 
         list_cooldowns[user_id] = now
 
-    if not people:
+    args = (command.args or "").strip()
 
-        await message.answer(
-            f"📋 <b>{escape(list_title)}</b>\n\n"
-            "Список пока пуст.",
-            parse_mode="HTML"
-        )
-        return
+    # Просмотр конкретного года
 
-    result = f"📋 <b>{escape(list_title)}</b>\n\n"
+    if args:
 
-    for i, person in enumerate(people, 1):
+        year = normalize_year(args)
 
-       result += (
-    f"{i}. {person['html']}\n\n"
-    )
+        if not year:
+            await message.answer(
+                "Используй:\n"
+                "/list — все годы\n"
+                "/list 2026 — конкретный год"
+            )
+            return
 
-    # Telegram ограничивает длину одного сообщения.
-    # Разбиваем список на отдельные сообщения.
+        records = people.get(year, [])
+
+        if not records:
+            await message.answer(
+                f"📋 <b>{year} год</b>\n\n"
+                "В этом году пока нет записей.",
+                parse_mode="HTML"
+            )
+            return
+
+        result = f"📋 <b>{year} год</b>\n\n"
+
+        for i, person in enumerate(records, 1):
+            result += f"{i}. {person['html']}\n\n"
+
+    else:
+
+        if not people:
+            await message.answer(
+                f"📋 <b>{escape(list_title)}</b>\n\n"
+                "Список пока пуст.",
+                parse_mode="HTML"
+            )
+            return
+
+        result = f"📋 <b>{escape(list_title)}</b>\n\n"
+
+        for year in sorted(people.keys(), key=int, reverse=True):
+
+            records = people[year]
+
+            result += f"📅 <b>{year} год</b>\n\n"
+
+            if not records:
+                result += "Пока нет записей.\n\n"
+                continue
+
+            for i, person in enumerate(records, 1):
+                result += f"{i}. {person['html']}\n\n"
+
+    # Разбиваем длинные сообщения
+
     chunks = []
     current = ""
 
@@ -316,7 +406,8 @@ async def show_list(message: Message):
 
 
 # ==========================================
-# /ADD — НАЧАТЬ ДОБАВЛЕНИЕ
+# /ADD — ДОБАВИТЬ ЗАПИСЬ
+# /ADD 2026 220
 # ==========================================
 
 @dp.message(Command("add"))
@@ -325,22 +416,32 @@ async def add_person(message: Message, command: CommandObject):
     if not is_admin(message):
         return
 
-    args = (command.args or "").strip()
+    args = (command.args or "").split()
 
-    if not args:
+    if len(args) != 2:
         await message.answer(
-            "Используй: /add 220\n\n"
-            "После этого отправь готовое сообщение "
-            "со встроенными ссылками."
+            "Используй:\n\n"
+            "/add 2026 220\n"
+            "/add 2025 150\n"
+            "/add 2027 300\n\n"
+            "Первое число — год.\n"
+            "Второе число — рейтинг."
+        )
+        return
+
+    year = normalize_year(args[0])
+
+    if not year:
+        await message.answer(
+            "⚠️ Неверный год. Пример: /add 2026 220"
         )
         return
 
     try:
-        score = int(args)
+        score = int(args[1])
     except ValueError:
         await message.answer(
-            "⚠️ Укажи только целое число.\n\n"
-            "Пример: /add 220"
+            "⚠️ Рейтинг должен быть целым числом."
         )
         return
 
@@ -351,11 +452,16 @@ async def add_person(message: Message, command: CommandObject):
         return
 
     user_id = message.from_user.id
-    pending_add[user_id] = score
+
+    pending_add[user_id] = {
+        "year": year,
+        "score": score
+    }
 
     await message.answer(
-        f"✍️ Отправь следующим сообщением запись "
-        f"с рейтингом <b>{score}</b>.\n\n"
+        f"✍️ Отправь следующим сообщением запись.\n\n"
+        f"📅 Год: <b>{year}</b>\n"
+        f"Рейтинг: <b>{score}</b>\n\n"
         "Я сохраню текст, форматирование "
         "и встроенные ссылки.\n\n"
         "Для отмены отправь /cancel.",
@@ -400,6 +506,7 @@ async def show_my_id(message: Message):
 
 # ==========================================
 # /REMOVE — УДАЛИТЬ ЗАПИСЬ
+# /REMOVE 2026 3
 # ==========================================
 
 @dp.message(Command("remove"))
@@ -408,86 +515,43 @@ async def remove_person(message: Message, command: CommandObject):
     if not is_admin(message):
         return
 
-    name = (command.args or "").strip()
+    args = (command.args or "").split()
 
-    if not name:
+    if len(args) != 2:
         await message.answer(
             "Используй:\n\n"
-            "/remove 4 — удалить запись №4\n"
-            "/remove @ME — поиск по username\n"
-            "/remove amdawd — поиск по тексту"
+            "/remove 2026 3 — удалить запись №3 за 2026 год\n"
+            "/remove 2025 1 — удалить запись №1 за 2025 год"
         )
         return
 
-    if name.isdigit():
+    year = normalize_year(args[0])
 
-        number = int(name)
+    if not year:
+        await message.answer("⚠️ Неверный год.")
+        return
 
-        if 1 <= number <= len(people):
+    try:
+        number = int(args[1])
+    except ValueError:
+        await message.answer("⚠️ Укажи номер записи.")
+        return
 
-            removed = people.pop(number - 1)
-            save_people()
+    records = people.get(year, [])
 
-            await message.answer(
-                "🗑 <b>Запись удалена!</b>\n\n"
-                f"{escape(removed['text'])}",
-                parse_mode="HTML"
-            )
-            return
-
+    if not 1 <= number <= len(records):
         await message.answer(
-            f"⚠️ Записи под номером {number} нет."
+            f"⚠️ Записи №{number} за {year} год нет."
         )
         return
 
-    target = normalize_name(name)
-
-    matches = [
-        (i, person)
-        for i, person in enumerate(people, 1)
-        if normalize_name(person["text"]) == target
-    ]
-
-    if not matches:
-        matches = [
-            (i, person)
-            for i, person in enumerate(people, 1)
-            if target in normalize_name(person["text"])
-        ]
-
-    if not matches:
-        await message.answer(
-            f"⚠️ Запись по запросу "
-            f"<b>{escape(name)}</b> не найдена.",
-            parse_mode="HTML"
-        )
-        return
-
-    if len(matches) > 1:
-
-        result = "🔎 <b>Найдено несколько записей:</b>\n\n"
-
-        for number, person in matches:
-            result += (
-                f"<b>{number}.</b> "
-                f"{escape(person['text'][:150])}\n\n"
-            )
-
-        result += "Уточни номер: /remove 4"
-
-        await message.answer(
-            result,
-            parse_mode="HTML"
-        )
-        return
-
-    position, person = matches[0]
-    removed = people.pop(position - 1)
+    removed = records.pop(number - 1)
 
     save_people()
 
     await message.answer(
         "🗑 <b>Запись удалена!</b>\n\n"
+        f"Год: {year}\n"
         f"{escape(removed['text'])}",
         parse_mode="HTML"
     )
@@ -495,19 +559,80 @@ async def remove_person(message: Message, command: CommandObject):
 
 # ==========================================
 # /CLEAR — ОЧИСТИТЬ СПИСОК
+# /CLEAR 2026 — ОЧИСТИТЬ ОДИН ГОД
+# /CLEAR — БЕЗ АРГУМЕНТОВ ОЧИСТИТЬ ВСЁ
 # ==========================================
 
 @dp.message(Command("clear"))
-async def clear_list(message: Message):
+async def clear_list(message: Message, command: CommandObject):
 
     if not is_admin(message):
         return
 
-    people.clear()
+    args = (command.args or "").strip()
+
+    if args:
+
+        year = normalize_year(args)
+
+        if not year:
+            await message.answer(
+                "Используй /clear 2026"
+            )
+            return
+
+        if year not in people:
+            await message.answer(
+                f"За {year} год записей нет."
+            )
+            return
+
+        people[year] = []
+        save_people()
+
+        await message.answer(
+            f"🗑 Все записи за {year} год удалены!"
+        )
+
+    else:
+
+        people.clear()
+        save_people()
+
+        await message.answer(
+            "🗑 Все годы и записи полностью очищены!"
+        )
+
+
+# ==========================================
+# /ADDYEAR — ДОБАВИТЬ ПУСТОЙ ГОД
+# ==========================================
+
+@dp.message(Command("addyear"))
+async def add_year(message: Message, command: CommandObject):
+
+    if not is_admin(message):
+        return
+
+    year = normalize_year(command.args or "")
+
+    if not year:
+        await message.answer(
+            "Используй: /addyear 2027"
+        )
+        return
+
+    if year in people:
+        await message.answer(
+            f"Год {year} уже существует."
+        )
+        return
+
+    people[year] = []
     save_people()
 
     await message.answer(
-        "🗑 Список полностью очищен!"
+        f"✅ Год {year} добавлен!"
     )
 
 
@@ -568,8 +693,8 @@ async def get_title(message: Message):
 
 
 # ==========================================
-# ОБЩИЙ ОБРАБОТЧИК ДОБАВЛЕНИЯ
-# ВАЖНО: ОН ДОЛЖЕН БЫТЬ ПОСЛЕДНИМ!
+# ОБРАБОТЧИК ДОБАВЛЕНИЯ
+# ДОЛЖЕН БЫТЬ ПОСЛЕДНИМ!
 # ==========================================
 
 @dp.message()
@@ -586,7 +711,6 @@ async def receive_person(message: Message):
     if user_id not in pending_add:
         return
 
-    # Не сохраняем команды как записи
     if message.text and message.text.startswith("/"):
         return
 
@@ -599,11 +723,19 @@ async def receive_person(message: Message):
         )
         return
 
-    score = pending_add[user_id]
+    year = pending_add[user_id]["year"]
+    score = pending_add[user_id]["score"]
+
+    if year not in people:
+        people[year] = []
+
+    records = people[year]
+
     new_key = normalize_name(plain_text)
 
-    # Если запись уже существует — обновляем её
-    for person in people:
+    # Обновление существующей записи в этом году
+
+    for person in records:
 
         if normalize_name(person["text"]) == new_key:
 
@@ -619,14 +751,16 @@ async def receive_person(message: Message):
 
             await message.answer(
                 "🔄 <b>Запись обновлена!</b>\n\n"
+                f"Год: {year}\n"
                 f"Рейтинг: {old_score} → {score}\n\n"
                 "Текст, форматирование и ссылки сохранены.",
                 parse_mode="HTML"
             )
             return
 
-    # Добавляем новую запись
-    people.append({
+    # Добавление новой записи
+
+    records.append({
         "score": score,
         "text": plain_text,
         "html": html_text
@@ -638,14 +772,15 @@ async def receive_person(message: Message):
     del pending_add[user_id]
 
     position = next(
-        i for i, person in enumerate(people, 1)
+        i for i, person in enumerate(people[year], 1)
         if normalize_name(person["text"]) == new_key
     )
 
     await message.answer(
         "✅ <b>Запись успешно добавлена!</b>\n\n"
+        f"Год: {year}\n"
         f"Рейтинг: {score}\n"
-        f"Место в списке: {position}\n\n"
+        f"Место в году: {position}\n\n"
         "Текст, форматирование и ссылки сохранены.",
         parse_mode="HTML"
     )
@@ -659,7 +794,8 @@ async def main():
 
     print("Бот запущен!")
     print(f"Администраторов: {len(ADMINS)}")
-    print(f"Записей: {len(people)}")
+    print(f"Записей: {sum(len(v) for v in people.values())}")
+    print(f"Годы: {sorted(people.keys(), reverse=True)}")
     print(f"Заголовок: {list_title}")
     print(f"Файл данных: {FILE}")
 
