@@ -50,43 +50,14 @@ DATA_DIR = os.getenv("DATA_DIR", "/data")
 os.makedirs(DATA_DIR, exist_ok=True)
 
 FILE = os.path.join(DATA_DIR, "people.json")
-TITLE_FILE = os.path.join(DATA_DIR, "title.txt")
-
-DEFAULT_TITLE = "Список людей"
 
 LIST_COOLDOWN = 5 * 60
+
 list_cooldowns = {}
 pending_add = {}
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
-
-
-# ==========================================
-# ЗАГОЛОВОК
-# ==========================================
-
-def load_title():
-    try:
-        if os.path.exists(TITLE_FILE):
-            with open(TITLE_FILE, "r", encoding="utf-8") as f:
-                return f.read().strip() or DEFAULT_TITLE
-    except Exception as e:
-        print(f"Ошибка загрузки заголовка: {e}")
-
-    return DEFAULT_TITLE
-
-
-def save_title():
-    temp_file = TITLE_FILE + ".tmp"
-
-    with open(temp_file, "w", encoding="utf-8") as f:
-        f.write(list_title)
-
-    os.replace(temp_file, TITLE_FILE)
-
-
-list_title = load_title()
 
 
 # ==========================================
@@ -112,10 +83,11 @@ def normalize_year(year):
 
 
 # ==========================================
-# ЗАГРУЗКА ДАННЫХ
+# ПОДГОТОВКА ЗАПИСИ
 # ==========================================
 
 def prepare_person(item):
+
     if isinstance(item, str):
         text = item.strip()
 
@@ -162,6 +134,10 @@ def prepare_person(item):
     }
 
 
+# ==========================================
+# ЗАГРУЗКА ДАННЫХ
+# ==========================================
+
 def load_people():
 
     if not os.path.exists(FILE):
@@ -171,11 +147,14 @@ def load_people():
         with open(FILE, "r", encoding="utf-8") as f:
             loaded = json.load(f)
 
-        # ПЕРЕНОС СТАРОГО ФОРМАТА
-        # Все старые записи попадут в 2026 год.
+        # Перенос старого формата в 2026 год
 
         if isinstance(loaded, list):
-            print("Обнаружен старый формат. Переносим в 2026 год.")
+
+            print(
+                "Обнаружен старый формат. "
+                "Переносим записи в 2026 год."
+            )
 
             result = {"2026": []}
 
@@ -204,6 +183,7 @@ def load_people():
             seen = set()
 
             for item in records:
+
                 person = prepare_person(item)
 
                 if not person:
@@ -295,8 +275,8 @@ def get_formatted_message(message: Message):
 
 
 # ==========================================
-# /LIST — ПОКАЗАТЬ СПИСОК
-# /LIST 2026 — ПОКАЗАТЬ ОТДЕЛЬНЫЙ ГОД
+# /LIST — ПОКАЗАТЬ ВСЕ ГОДЫ
+# /LIST 2026 — ПОКАЗАТЬ ОДИН ГОД
 # ==========================================
 
 @dp.message(Command("list"))
@@ -314,6 +294,7 @@ async def show_list(message: Message, command: CommandObject):
         remaining = LIST_COOLDOWN - (now - last_used)
 
         if remaining > 0:
+
             minutes = int(remaining // 60)
             seconds = int(remaining % 60)
 
@@ -335,7 +316,7 @@ async def show_list(message: Message, command: CommandObject):
 
         if not year:
             await message.answer(
-                "Используй:\n"
+                "Используй:\n\n"
                 "/list — все годы\n"
                 "/list 2026 — конкретный год"
             )
@@ -345,13 +326,13 @@ async def show_list(message: Message, command: CommandObject):
 
         if not records:
             await message.answer(
-                f"📋 <b>{year} год</b>\n\n"
+                f"📅 <b>{year} год</b>\n\n"
                 "В этом году пока нет записей.",
                 parse_mode="HTML"
             )
             return
 
-        result = f"📋 <b>{year} год</b>\n\n"
+        result = f"📅 <b>{year} год</b>\n\n"
 
         for i, person in enumerate(records, 1):
             result += f"{i}. {person['html']}\n\n"
@@ -359,16 +340,16 @@ async def show_list(message: Message, command: CommandObject):
     else:
 
         if not people:
-            await message.answer(
-                f"📋 <b>{escape(list_title)}</b>\n\n"
-                "Список пока пуст.",
-                parse_mode="HTML"
-            )
+            await message.answer("Список пока пуст.")
             return
 
-        result = f"📋 <b>{escape(list_title)}</b>\n\n"
+        result = ""
 
-        for year in sorted(people.keys(), key=int, reverse=True):
+        for year in sorted(
+            people.keys(),
+            key=int,
+            reverse=True
+        ):
 
             records = people[year]
 
@@ -484,6 +465,7 @@ async def cancel_add(message: Message):
     if user_id in pending_add:
         del pending_add[user_id]
         await message.answer("❌ Добавление отменено.")
+
     else:
         await message.answer("Нет ожидающего добавления.")
 
@@ -560,7 +542,6 @@ async def remove_person(message: Message, command: CommandObject):
 # ==========================================
 # /CLEAR — ОЧИСТИТЬ СПИСОК
 # /CLEAR 2026 — ОЧИСТИТЬ ОДИН ГОД
-# /CLEAR — БЕЗ АРГУМЕНТОВ ОЧИСТИТЬ ВСЁ
 # ==========================================
 
 @dp.message(Command("clear"))
@@ -628,67 +609,13 @@ async def add_year(message: Message, command: CommandObject):
         )
         return
 
+    people[year] = {}
     people[year] = []
+
     save_people()
 
     await message.answer(
         f"✅ Год {year} добавлен!"
-    )
-
-
-# ==========================================
-# /TITLE — ИЗМЕНИТЬ ЗАГОЛОВОК
-# ==========================================
-
-@dp.message(Command("title"))
-async def change_title(message: Message, command: CommandObject):
-
-    global list_title
-
-    if not is_admin(message):
-        return
-
-    new_title = (command.args or "").strip()
-
-    if not new_title:
-        await message.answer(
-            "Используй: /title Новое название"
-        )
-        return
-
-    if len(new_title) > 100:
-        await message.answer(
-            "⚠️ Максимум 100 символов."
-        )
-        return
-
-    old_title = list_title
-    list_title = new_title
-
-    save_title()
-
-    await message.answer(
-        "✅ Заголовок изменён!\n\n"
-        f"Было: {escape(old_title)}\n"
-        f"Стало: <b>{escape(list_title)}</b>",
-        parse_mode="HTML"
-    )
-
-
-# ==========================================
-# /GETTITLE — ПОСМОТРЕТЬ ЗАГОЛОВОК
-# ==========================================
-
-@dp.message(Command("gettitle"))
-async def get_title(message: Message):
-
-    if not is_admin(message):
-        return
-
-    await message.answer(
-        "📋 Текущий заголовок:\n"
-        f"<b>{escape(list_title)}</b>",
-        parse_mode="HTML"
     )
 
 
@@ -794,9 +721,11 @@ async def main():
 
     print("Бот запущен!")
     print(f"Администраторов: {len(ADMINS)}")
-    print(f"Записей: {sum(len(v) for v in people.values())}")
+    print(
+        f"Записей: "
+        f"{sum(len(v) for v in people.values())}"
+    )
     print(f"Годы: {sorted(people.keys(), reverse=True)}")
-    print(f"Заголовок: {list_title}")
     print(f"Файл данных: {FILE}")
 
     await dp.start_polling(bot)
