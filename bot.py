@@ -350,27 +350,32 @@ async def show_list_for(message: Message, command: CommandObject, list_key):
         for i, person in enumerate(records, 1):
             result += f"{i}. {person['html']}\n\n"
 
+    
     else:
-        if not selected_people:
+        # Показываем только годы, в которых есть записи
+        non_empty_years = {
+            year: records
+            for year, records in selected_people.items()
+            if records
+        }
+
+        if not non_empty_years:
             await message.answer("Список пока пуст.")
             return
 
         result = ""
 
         for year in sorted(
-            selected_people.keys(),
+            non_empty_years.keys(),
             key=int,
             reverse=True,
         ):
-            records = selected_people[year]
+            records = non_empty_years[year]
             result += f"📅 <b>{year} год</b>\n\n"
-
-            if not records:
-                result += "Пока нет записей.\n\n"
-                continue
 
             for i, person in enumerate(records, 1):
                 result += f"{i}. {person['html']}\n\n"
+
 
     # Разбиваем длинные сообщения
     chunks = []
