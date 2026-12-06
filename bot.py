@@ -5,7 +5,7 @@ import time
 from html import escape
 
 from aiogram import Bot, Dispatcher
-from aiogram.filters import BaseFilter, Command, CommandObject
+from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
 
@@ -63,21 +63,8 @@ list_cooldowns = {}
 # Для каждого администратора хранится ожидающее добавление.
 pending_add = {}
 
-class AdminPrivateFilter(BaseFilter):
-    async def __call__(self, message: Message) -> bool:
-        return (
-            message.chat.type == "private"
-            and message.from_user is not None
-            and message.from_user.id in ADMINS
-        )
-
-
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
-
-# Бот обрабатывает личные сообщения только от администраторов.
-# Все сообщения от остальных пользователей полностью игнорируются.
-dp.message.filter(AdminPrivateFilter())
 
 
 # ==========================================
