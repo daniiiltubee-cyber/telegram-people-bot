@@ -5,7 +5,7 @@ import time
 from html import escape
 
 from aiogram import Bot, Dispatcher
-from aiogram.filters import Command, CommandObject
+from aiogram.filters import BaseFilter, Command, CommandObject
 from aiogram.types import Message
 
 
@@ -63,8 +63,21 @@ list_cooldowns = {}
 # Для каждого администратора хранится ожидающее добавление.
 pending_add = {}
 
+class AdminPrivateFilter(BaseFilter):
+    async def __call__(self, message: Message) -> bool:
+        return (
+            message.chat.type == "private"
+            and message.from_user is not None
+            and message.from_user.id in ADMINS
+        )
+
+
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
+
+# Бот обрабатывает личные сообщения только от администраторов.
+# Все сообщения от остальных пользователей полностью игнорируются.
+dp.message.filter(AdminPrivateFilter())
 
 
 # ==========================================
@@ -338,11 +351,7 @@ async def show_list_for(message: Message, command: CommandObject, list_key):
         records = selected_people.get(year, [])
 
         if not records:
-            await message.answer(
-                f"📅 <b>{year} год</b>\n\n"
-                "В этом году пока нет записей.",
-                parse_mode="HTML",
-            )
+            await message.answer("В выбранном году пока нет записей.")
             return
 
         result = f"📅 <b>{year} год</b>\n\n"
@@ -350,9 +359,8 @@ async def show_list_for(message: Message, command: CommandObject, list_key):
         for i, person in enumerate(records, 1):
             result += f"{i}. {person['html']}\n\n"
 
-    
     else:
-        # Показываем только годы, в которых есть записи
+        # Оставляем только годы, в которых есть хотя бы одна запись.
         non_empty_years = {
             year: records
             for year, records in selected_people.items()
@@ -375,7 +383,6 @@ async def show_list_for(message: Message, command: CommandObject, list_key):
 
             for i, person in enumerate(records, 1):
                 result += f"{i}. {person['html']}\n\n"
-
 
     # Разбиваем длинные сообщения
     chunks = []
