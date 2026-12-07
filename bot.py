@@ -55,7 +55,7 @@ FILES = {
     "peak": os.path.join(DATA_DIR, "people_peak.json"),
 }
 
-LIST_COOLDOWN = 15 * 60
+LIST_COOLDOWN = 2 * 60 * 60  # 2 часа
 
 # Общий cooldown для всех не-администраторов.
 # У основного списка и Peak отдельные таймеры.
@@ -63,6 +63,10 @@ list_cooldowns = {
     "main": 0,
     "peak": 0,
 }
+
+# Последнее отправленное сообщение со списком в каждом чате.
+# Сохраняем ссылку и название списка, чтобы дать ссылку в предупреждении.
+last_list_links = {}
 
 # Для каждого администратора хранится ожидающее добавление.
 pending_add = {}
@@ -293,6 +297,82 @@ def get_formatted_message(message: Message):
     return plain_text, html_text
 
 
+async def delete_message_after_60_seconds(message: Message):
+    """Удаляет сообщение-предупреждение через 60 секунд."""
+    await asyncio.sleep(60)
+    try:
+        await message.delete()
+    except Exception as error:
+        # Если бот не может удалить сообщение или оно уже удалено — продолжаем работу.
+        print(f"Не удалось удалить временное сообщение: {error}")
+
+
+def get_message_link(message: Message):
+    """Возвращает ссылку на сообщение в публичной группе или супергруппе."""
+    chat = message.chat
+
+    # Публичная группа/супергруппа с username.
+    if chat.username:
+        return f"https://t.me/{chat.username}/{message.message_id}"
+
+    # Приватная супергруппа: ссылка формата t.me/c/ID/номер_сообщения.
+    chat_id = str(chat.id)
+    if chat.type == "supergroup" and chat_id.startswith("-100"):
+        internal_chat_id = chat_id[4:]
+        return f"https://t.me/c/{internal_chat_id}/{message.message_id}"
+
+    # У обычных (не преобразованных в супергруппу) групп
+    # Telegram не предоставляет стандартную ссылку на отдельное сообщение.
+    return None
+
+
+async def send_cooldown_notice(message: Message, list_key: str, remaining: float):
+    """Отправляет предупреждение со ссылкой на последний вызванный список."""
+    total_seconds = max(0, int(remaining))
+    hours, remainder = divmod(total_seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+
+    if hours:
+        wait_text = f"{hours} ч. {minutes} мин."
+    elif minutes:
+        wait_text = f"{minutes} мин. {seconds} сек."
+    else:
+        wait_text = f"{seconds} сек."
+
+    last_list = last_list_links.get(message.chat.id)
+
+    if last_list:
+        last_title = last_list["title"]
+        last_url = last_list["url"]
+        link_line = (
+            f'Последний вызванный список: '
+            f'<a href="{escape(last_url, quote=True)}">{escape(last_title)}</a>.'
+        )
+    else:
+        link_line = "Ссылка на предыдущий список пока недоступна."
+
+    notice = await message.answer(
+        "⏳ <b>Список временно недоступен для пользователей.</b>\n"
+        f"Повторить попытку можно через <b>{wait_text}</b>.\n\n"
+        f"{link_line}",
+        parse_mode="HTML",
+        disable_web_page_preview=True,
+    )
+
+    # Удаляем только предупреждение, исходный запрос и сам список не трогаем.
+    asyncio.create_task(delete_message_after_60_seconds(notice))
+
+
+def remember_list_message(message: Message, list_key: str):
+    """Запоминает ссылку на последнее сообщение со списком в этом чате."""
+    link = get_message_link(message)
+    if link:
+        last_list_links[message.chat.id] = {
+            "url": link,
+            "title": LIST_NAMES[list_key],
+        }
+
+
 # ==========================================
 # ПОКАЗАТЬ СПИСОК
 # /list [год]
@@ -311,16 +391,10 @@ async def show_list_for(message: Message, command: CommandObject, list_key):
         remaining = LIST_COOLDOWN - (now - last_used)
 
         if remaining > 0:
-            minutes = int(remaining // 60)
-            seconds = int(remaining % 60)
-
-            await message.answer(
-                f"⏳ Этот список временно недоступен для всех пользователей. "
-                f"Попробуй через {minutes} мин. {seconds} сек."
-            )
+            await send_cooldown_notice(message, list_key, remaining)
             return
 
-        # Запускаем общий 5-минутный откат для всех не-администраторов.
+        # Запускаем общий двухчасовой откат для всех не-администраторов.
         # Администраторы таймер не запускают и не ограничиваются им.
         list_cooldowns[list_key] = now
 
@@ -343,11 +417,12 @@ async def show_list_for(message: Message, command: CommandObject, list_key):
         records = selected_people.get(year, [])
 
         if not records:
-            await message.answer(
+            sent = await message.answer(
                 f"📅 <b>{year} год</b>\n\n"
                 "В этом году пока нет записей.",
                 parse_mode="HTML",
             )
+            remember_list_message(sent, list_key)
             return
 
         result = f"📅 <b>{year} год</b>\n\n"
@@ -364,7 +439,8 @@ async def show_list_for(message: Message, command: CommandObject, list_key):
         }
 
         if not non_empty_years:
-            await message.answer("Список пока пуст.")
+            sent = await message.answer("Список пока пуст.")
+            remember_list_message(sent, list_key)
             return
 
         result = ""
@@ -394,12 +470,16 @@ async def show_list_for(message: Message, command: CommandObject, list_key):
     if current:
         chunks.append(current)
 
-    for chunk in chunks:
-        await message.answer(
+    for index, chunk in enumerate(chunks):
+        sent = await message.answer(
             chunk,
             parse_mode="HTML",
             disable_web_page_preview=True,
         )
+
+        # Ссылка ведёт на первое сообщение списка — начало списка.
+        if index == 0:
+            remember_list_message(sent, list_key)
 
 
 @dp.message(Command("list"))
