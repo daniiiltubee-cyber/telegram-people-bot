@@ -58,7 +58,10 @@ FILES = {
 LIST_COOLDOWN = 5 * 60
 
 # Ключ cooldown: (Telegram ID пользователя, название списка)
-list_cooldowns = {}
+list_cooldowns = {
+    "main": 0,
+    "peak": 0
+}
 
 # Для каждого администратора хранится ожидающее добавление.
 pending_add = {}
@@ -295,29 +298,23 @@ def get_formatted_message(message: Message):
 # /list_peak [год]
 # ==========================================
 
-async def show_list_for(message: Message, command: CommandObject, list_key):
-    user_id = message.from_user.id if message.from_user else None
+if user_id not in ADMINS:
+    now = time.time()
+    last_used = list_cooldowns[list_key]
+    remaining = LIST_COOLDOWN - (now - last_used)
 
-    if user_id not in ADMINS:
-        if user_id is None:
-            return
+    if remaining > 0:
+        minutes = int(remaining // 60)
+        seconds = int(remaining % 60)
 
-        cooldown_key = (user_id, list_key)
-        now = time.time()
-        last_used = list_cooldowns.get(cooldown_key, 0)
-        remaining = LIST_COOLDOWN - (now - last_used)
+        await message.answer(
+            f"⏳ Список временно недоступен.\n"
+            f"Попробуй через {minutes} мин. {seconds} сек."
+        )
+        return
 
-        if remaining > 0:
-            minutes = int(remaining // 60)
-            seconds = int(remaining % 60)
-
-            await message.answer(
-                f"⏳ Следующий просмотр этого списка доступен "
-                f"через {minutes} мин. {seconds} сек."
-            )
-            return
-
-        list_cooldowns[cooldown_key] = now
+    # Запускаем общий откат для всех
+    list_cooldowns[list_key] = now
 
     selected_people = get_people(list_key)
     args = (command.args or "").strip()
