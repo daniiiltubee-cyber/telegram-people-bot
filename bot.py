@@ -57,8 +57,12 @@ FILES = {
 
 LIST_COOLDOWN = 5 * 60
 
-# Ключ cooldown: (Telegram ID пользователя, название списка)
-list_cooldowns = {}
+# Общий cooldown для всех не-администраторов.
+# У основного списка и Peak отдельные таймеры.
+list_cooldowns = {
+    "main": 0,
+    "peak": 0,
+}
 
 # Для каждого администратора хранится ожидающее добавление.
 pending_add = {}
@@ -302,9 +306,8 @@ async def show_list_for(message: Message, command: CommandObject, list_key):
         if user_id is None:
             return
 
-        cooldown_key = (user_id, list_key)
         now = time.time()
-        last_used = list_cooldowns.get(cooldown_key, 0)
+        last_used = list_cooldowns[list_key]
         remaining = LIST_COOLDOWN - (now - last_used)
 
         if remaining > 0:
@@ -312,12 +315,14 @@ async def show_list_for(message: Message, command: CommandObject, list_key):
             seconds = int(remaining % 60)
 
             await message.answer(
-                f"⏳ Следующий просмотр этого списка доступен "
-                f"через {minutes} мин. {seconds} сек."
+                f"⏳ Этот список временно недоступен для всех пользователей. "
+                f"Попробуй через {minutes} мин. {seconds} сек."
             )
             return
 
-        list_cooldowns[cooldown_key] = now
+        # Запускаем общий 5-минутный откат для всех не-администраторов.
+        # Администраторы таймер не запускают и не ограничиваются им.
+        list_cooldowns[list_key] = now
 
     selected_people = get_people(list_key)
     args = (command.args or "").strip()
