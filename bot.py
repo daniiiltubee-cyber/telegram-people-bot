@@ -55,7 +55,7 @@ FILES = {
     "peak": os.path.join(DATA_DIR, "people_peak.json"),
 }
 
-LIST_COOLDOWN = 2 * 60 * 60  # 2 часа
+LIST_COOLDOWN = 12 * 60 * 60  # 2 часа
 
 # Общий cooldown для всех не-администраторов.
 # У основного списка и Peak отдельные таймеры.
