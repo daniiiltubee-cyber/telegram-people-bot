@@ -380,6 +380,10 @@ def remember_list_message(message: Message, list_key: str):
 # ==========================================
 
 async def show_list_for(message: Message, command: CommandObject, list_key):
+    # Удаляем команду /list или /list_peak из общего чата через 60 секунд.
+    # Если у бота нет прав на удаление, обработчик продолжит работу.
+    asyncio.create_task(delete_message_after_60_seconds(message))
+
     user_id = message.from_user.id if message.from_user else None
 
     if user_id not in ADMINS:
